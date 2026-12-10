@@ -9,6 +9,7 @@
     import { getDynamicValue, replaceDynamicValues } from "../helpers/show"
     import { getItemText } from "../helpers/textStyle"
     import Clock from "../items/Clock.svelte"
+    import Chat from "../items/Chat.svelte"
     import MetronomeVisualizer from "../items/MetronomeVisualizer.svelte"
     import SlideNotes from "../items/SlideNotes.svelte"
     import SlideProgress from "../items/SlideProgress.svelte"
@@ -52,6 +53,7 @@
     let itemStyles: any = {}
     $: itemStyles = getStyles(item.style, true)
     $: fontSize = Number(itemStyles?.["font-size"] || 0) || 100 // item.autoFontSize ||
+    $: hasLineFontSize = !!item?.lines?.some((line: any) => line.text?.some((t: any) => t.style?.includes("font-size")))
 
     $: isAutoSized = item?.type === "text" ? (item.textFit || "none") !== "none" : item?.textFit !== "none"
 
@@ -195,8 +197,9 @@
     <div bind:this={alignElem} class="align" style="--align: {item.align};--text-align: {item.alignX || 'center'};{item.type !== 'slide_text' || item.keepStyle ? 'height: 100%;' : ''}">
         <span style="pointer-events: none;width: 100%;height: 100%;">
             {#if item.type === "current_output" || id.includes("current_output")}
+                {@const currentSource = item.currentOutput?.source || stageLayout?.settings?.output}
                 <!-- width gets squished when resized -->
-                <PreviewCanvas outputId={stageLayout?.settings?.output} capture={getStreamCapture($stream, stageLayout?.settings?.output)} />
+                <PreviewCanvas outputId={currentSource} capture={getStreamCapture($stream, currentSource)} />
             {:else if item.type === "slide_text" || id.includes("slide")}
                 {@const slideBackground = slideOffset === 0 ? currentBackground : slideOffset === 1 ? currentBackground.next : null}
 
@@ -207,13 +210,13 @@
                 {#if currentSlide}
                     {#key item || currentSlide}
                         <!-- autoStage={show.settings.autoStretch !== false} -->
-                        <SlideText {currentSlide} {slideOffset} stageItem={item} chords={typeof item.chords === "boolean" ? item.chords : item.chords?.enabled} autoSize={isAutoSized} {fontSize} autoStage {textStyle} style={item.type ? item.keepStyle : false} />
+                        <SlideText {currentSlide} {slideOffset} stageItem={item} chords={typeof item.chords === "boolean" ? item.chords : item.chords?.enabled} autoSize={isAutoSized} fontSize={isAutoSized ? 0 : fontSize} autoStage {textStyle} style={item.type ? item.keepStyle : false} />
                     {/key}
                 {/if}
             {:else if item.type === "slide_notes" || id.includes("notes")}
                 <SlideNotes {currentSlide} {slideOffset} {autoSize} />
             {:else if item.type === "text"}
-                <Textbox {item} showId={id} autoSize={isAutoSized} {fontSize} />
+                <Textbox {item} showId={id} autoSize={isAutoSized} fontSize={hasLineFontSize ? 0 : fontSize} />
                 <!-- STAGE VV -->
             {:else if item.type === "slide_tracker" || id.includes("slide_tracker")}
                 <SlideProgress tracker={item.tracker || {}} {autoSize} />
@@ -223,6 +226,8 @@
                 <Timer {item} id={item.timer?.id || item.timerId || firstTimerId || ""} {today} style="font-size: {autoSize}px;" />
             {:else if item.type === "metronome" || id.includes("metronome")}
                 <MetronomeVisualizer isItem />
+            {:else if item.type === "chat"}
+                <Chat name={item.chat?.name || "Stage"} />
             {:else if item.type === "media"}
                 <MediaOutput path={item.src?.includes("NowPlayingCover") ? item.src : $media[item.src] || item.src} />
             {:else if item.type === "camera"}

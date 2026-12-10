@@ -3,7 +3,7 @@
     import type { MediaStyle } from "../../../types/Main"
     import type { Item, Media, Show, Slide, SlideData } from "../../../types/Show"
     import { removeTagsAndContent } from "../../show/slides"
-    import { activeEdit, activePage, activeShow, activeTimers, editMode, effects, focusMode, fullColors, groups, media, outputs, overlays, playerVideos, refreshListBoxes, refreshSlideThumbnails, slideDeleteHighlight, slideNotesActive, slidesOptions, slideTimers, special, styles } from "../../stores"
+    import { activeEdit, activePage, activeShow, activeTimers, editMode, effects, focusMode, fullColors, groups, isOptimizedMode, media, outputs, overlays, playerVideos, refreshListBoxes, refreshSlideThumbnails, slideDeleteHighlight, slideNotesActive, slidesOptions, slideTimers, special, styles } from "../../stores"
     import { wait } from "../../utils/common"
     import { translateText } from "../../utils/language"
     import { getAccess } from "../../utils/profile"
@@ -52,7 +52,7 @@
 
     let ghostBackground: Media | null = null
     // don't show ghost slides above 40 when using optimized mode
-    $: if (!background && ($special.optimizedMode ? index < 40 : true) && layoutSlides.length) setTimeout(checkGhostBackground)
+    $: if (!background && ($isOptimizedMode ? index < 40 : true) && layoutSlides.length) setTimeout(checkGhostBackground)
     function checkGhostBackground() {
         ghostBackground = null
         layoutSlides.forEach((a, i) => {
@@ -64,8 +64,7 @@
             }
 
             const mediaData = a.background && show.media[a.background]
-            // WIP getMediaLayerType - use what is set in show only
-            if (mediaData && (mediaData?.loop === false || $media[mediaData?.path || ""]?.videoType === "foreground")) ghostBackground = null
+            if (mediaData && (mediaData?.loop === false || mediaData?.videoType === "foreground")) ghostBackground = null
         })
     }
 
@@ -80,7 +79,7 @@
     let thumbnailPath = ""
     let mediaStyle: MediaStyle = {}
 
-    let ghostSize = $special.optimizedMode || index + 1 > 28 ? mediaSize.small : mediaSize.drawerSize
+    let ghostSize = $isOptimizedMode || index + 1 > 28 ? mediaSize.small : mediaSize.drawerSize
 
     $: bg = clone(background || ghostBackground)
     $: bgPath = bg?.path || bg?.id || ""
@@ -119,7 +118,7 @@
         if (!bgPath.startsWith("http")) {
             getMedia(bgPath, mediaSize.drawerSize)
             const refs = _show().layouts().ref()
-            if ($special.optimizedMode || refs.some((a) => a.length > 28)) getMedia(bgPath, mediaSize.small)
+            if ($isOptimizedMode || refs.some((a) => a.length > 28)) getMedia(bgPath, mediaSize.small)
         }
 
         const media = await getMedia(bgPath, mediaSize.slideSize)
@@ -183,7 +182,7 @@
             if (!isBlack) colorStyle += `color: ${color};`
         }
         if (viewMode === "lyrics" && !noQuickEdit) colorStyle += "background-color: transparent;"
-        if (viewMode !== "grid" && viewMode !== "simple" && viewMode !== "groups" && !noQuickEdit && viewMode !== "lyrics") style += `width: calc(${100 / columns}% - 6px)`
+        if (viewMode !== "grid" && viewMode !== "simple" && viewMode !== "groups" && viewMode !== "grouped" && !noQuickEdit && viewMode !== "lyrics") style += `width: calc(${100 / columns}% - 6px)`
     }
 
     function fadeColor(hexColor: string | null, alpha = 0.7) {
@@ -231,7 +230,7 @@
     else itemsList = clone(slide.items) || []
     function updateItemsList(_updater: any = null, _style: any = null) {
         // WIP show scripture style preview as well
-        itemsList = setTemplateStyle({ id: showId, index }, currentStyle, clone(slide.items) || [], outputId, slide?.customDynamicValues)
+        itemsList = setTemplateStyle({ id: showId, index }, currentStyle, clone(slide.items) || [], outputId, slide?.customDynamicValues, true)
     }
 
     // $: styleTemplate = getStyleTemplate(null, currentStyle)
@@ -274,7 +273,7 @@
     $: highlightColor = $slideDeleteHighlight?.color || "#ff5454"
 </script>
 
-<div class="main" class:active class:focused style="{output?.color ? 'outline: 2px solid ' + getOutputColor(output.color) + ';' : ''}width: {viewMode === 'grid' || viewMode === 'simple' || viewMode === 'groups' || noQuickEdit ? 100 / columns : 100}%;">
+<div class="main" class:active class:focused style="{output?.color ? 'outline: 2px solid ' + getOutputColor(output.color) + ';' : ''}width: {viewMode === 'grid' || viewMode === 'simple' || viewMode === 'groups' || viewMode === 'grouped' || noQuickEdit ? 100 / columns : 100}%;">
     <!-- group box -->
     {#if $fullColors}
         <div class="group_box" style="background-color: {color};" />
@@ -348,7 +347,7 @@
                     <!-- text content -->
                     {#if slide.items}
                         {#each itemsList as item, i}
-                            {#if item && shouldItemBeShown(item, [], { outputId, id: showId, slideIndex: index }, conditionsUpdater, true) && (viewMode !== "lyrics" || item.type === undefined || ["text", "events", "list"].includes(item.type))}
+                            {#if item && shouldItemBeShown(item, (item.type || "text") === "text" ? [] : itemsList, { outputId, id: showId, slideIndex: index }, conditionsUpdater, true) && (viewMode !== "lyrics" || item.type === undefined || ["text", "events", "list"].includes(item.type))}
                                 <!-- && (!item.clickReveal || output?.clickRevealed) -->
                                 <!-- filter={layoutSlide.filterEnabled?.includes("foreground") ? layoutSlide.filter : ""} -->
                                 <!-- backdropFilter={layoutSlide.filterEnabled?.includes("foreground") ? layoutSlide["backdrop-filter"] : ""} -->
@@ -466,7 +465,7 @@
     </div>
     {#if viewMode === "list" && !noQuickEdit}
         <hr />
-        <div class="quickEdit" style="font-size: {(-1.1 * $slidesOptions.columns + 12) / 6}em;" data-index={index}>
+        <div class="quickEdit" style="font-size: {(-1.1 * $slidesOptions.columns + 12) / 6}em;" data-index={index} on:mousedown|stopPropagation>
             {#key $refreshListBoxes >= 0 && $refreshListBoxes !== index}
                 {#if slide.items}
                     {#each itemsList as item, itemIndex}

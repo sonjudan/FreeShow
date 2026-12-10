@@ -1,6 +1,7 @@
 import * as Sentry from "@sentry/electron/main"
 import type { BrowserWindow, DesktopCapturerSource } from "electron"
 import { app, desktopCapturer, screen, shell, systemPreferences } from "electron"
+import fs from "fs"
 import os from "os"
 import path from "path"
 import { getMainWindow, isProd, mainWindow, maximizeMain, setGlobalMenu } from ".."
@@ -16,6 +17,7 @@ import { SpeechToText } from "../ai/stt/SpeechToTextManager"
 import { getAudioMetadata } from "../audio/audio"
 import { openNowPlaying, setPlayingState, unsetPlayingAudio } from "../audio/nowPlaying"
 import { CaptureHelper } from "../capture/CaptureHelper"
+import { getS3PublicConfig, setS3Config } from "../cloud/S3SyncManager"
 import { canSync, getSyncTeams, hasTeamData, markAsNewSync, restoreCloudBackup, syncData } from "../cloud/syncManager"
 import { ChurchAppsChat } from "../contentProviders/churchApps/ChurchAppsChat"
 import { ContentProviderRegistry } from "../contentProviders/ContentProviderRegistry"
@@ -29,15 +31,17 @@ import { captureSlide, doesMediaExist, getThumbnail, getThumbnailFolderPath, pdf
 import { OutputHelper } from "../output/OutputHelper"
 import { pptToPdf } from "../output/ppt/pptToPdf"
 import { getPresentationApplications, presentationControl, startSlideshow } from "../output/ppt/presentation"
+import { setWebsiteCapture } from "../output/websiteCapture"
 import { closeServers, startServers, updateServerData } from "../servers"
 import { detectEncoders, setRtmpEncoderSetting } from "../streaming/encoderDetection"
 import { downloadFfmpeg, resolveFfmpegPath } from "../streaming/ffmpegManager"
 import { processAudioData, timecodeStart, timecodeStop, updateTimecodeValue } from "../timecode/timecode"
-import { apiReturnData, emitOSC, startWebSocketAndRest, stopApiListener } from "../utils/api"
+import { apiReturnData, emitChatMessage, emitChatResponse, emitOSC, startWebSocketAndRest, stopApiListener } from "../utils/api"
 import { closeMain } from "../utils/close"
 import { addToMediaFolder, bundleMediaFiles, createFolder, getDataFolderPath, getDataFolderRoot, getFileInfo, getMediaCodec, getMediaSyncFolderPath, getMediaTracks, getPaths, getSimularPaths, loadFile, loadShowsAsync, locateMediaFile, openInSystem, readExifData, readFile, readFolder, readFolderContent, selectFiles, selectFilesDialog, selectFolder, setMediaSyncFolderPath, writeFile } from "../utils/files"
 import { listGraphicsDevices } from "../utils/gpu"
 import { getMachineId } from "../utils/helpers"
+import { getHidDevices, hidAwaitInput, hidClose } from "../utils/hid"
 import { LyricSearch } from "../utils/LyricSearch"
 import { closeMidiInPorts, getMidiInputs, getMidiOutputs, receiveMidi, sendMidi } from "../utils/midi"
 import { deleteShows, deleteShowsNotIndexed, getAllShows, getEmptyShows, refreshAllShows } from "../utils/shows"
@@ -81,6 +85,7 @@ export const mainResponses: MainResponses = {
     [Main.FULLSCREEN]: () => getMainWindow()?.setFullScreen(!getMainWindow()?.isFullScreen()),
     [Main.SPELLCHECK]: (a) => correctSpelling(a),
     /// //////////////////////
+    [Main.GET_CONFIG_DATA]: (data) => config.get(data.key) ?? "",
     [Main.SAVE]: (a) => save(a),
     [Main.BACKUPS]: () => getBackups(),
     [Main.DELETE_BACKUP]: (data) => deleteBackup(data),
@@ -127,6 +132,7 @@ export const mainResponses: MainResponses = {
     [Main.READ_EXIF]: (data) => readExifData(data),
     [Main.MEDIA_CODEC]: (data) => getMediaCodec(data),
     [Main.MEDIA_TRACKS]: (data) => getMediaTracks(data),
+    [Main.WEBSITE_CAPTURE]: (data) => setWebsiteCapture(data),
     [Main.DOWNLOAD_LESSONS_MEDIA]: (data) => downloadLessonsMedia(data),
     [Main.MEDIA_DOWNLOAD]: (data) => downloadMedia(data),
     [Main.MEDIA_IS_DOWNLOADED]: async (data) => await checkIfMediaDownloaded(data),
@@ -152,6 +158,9 @@ export const mainResponses: MainResponses = {
     [Main.WEBSOCKET_STOP]: () => stopApiListener(),
     [Main.API_TRIGGER]: (data) => apiReturnData(data),
     [Main.EMIT_OSC]: (data) => emitOSC(data),
+    // CHAT
+    [Main.CHAT_RESPONSE]: (data) => emitChatResponse(data),
+    [Main.CHAT_MESSAGE]: (data) => emitChatMessage(data),
     // MIDI
     [Main.GET_MIDI_OUTPUTS]: () => getMidiOutputs(),
     [Main.GET_MIDI_INPUTS]: () => getMidiInputs(),
@@ -160,6 +169,10 @@ export const mainResponses: MainResponses = {
     },
     [Main.RECEIVE_MIDI]: (data) => receiveMidi(data),
     [Main.CLOSE_MIDI]: (data) => closeMidiInPorts(data.id),
+    // HID
+    [Main.GET_HID_DEVICES]: () => getHidDevices(true),
+    [Main.RECEIVE_HID]: (data) => hidAwaitInput(data),
+    [Main.CLOSE_HID]: (data) => hidClose(data),
     // LYRICS
     [Main.GET_LYRICS]: (data) => getLyrics(data),
     [Main.SEARCH_LYRICS]: (data) => searchLyrics(data),
@@ -187,6 +200,8 @@ export const mainResponses: MainResponses = {
     [Main.RESTORE_CLOUD_BACKUP]: (data) => restoreCloudBackup(data),
     [Main.GET_CONVERSATION_ID]: (data) => getConversationId(data.teamId),
     [Main.SEND_SOCKET_MESSAGE]: (data) => sendSocketMessage(data),
+    [Main.S3_SYNC_GET_CONFIG]: () => getS3PublicConfig(),
+    [Main.S3_SYNC_SET_CONFIG]: (data) => setS3Config(data),
     // Provider-based routing
     [Main.PROVIDER_LOAD_SERVICES]: async (data) => {
         if (data.cloudOnly) markAsNewSync()
@@ -201,6 +216,7 @@ export const mainResponses: MainResponses = {
     [Main.PROVIDER_FETCH_FOLDERS]: (data) => ContentProviderRegistry.fetchFolderTree(data.providerId),
     [Main.PCO_FETCH_SERVICE_TREE]: () => ContentProviderRegistry.fetchServiceTree("planningcenter"),
     [Main.PCO_LOAD_PLAN]: (data) => ContentProviderRegistry.loadSinglePlan(data.serviceTypeId, data.planId),
+    [Main.PCO_CHECK_PLANS]: (data) => ContentProviderRegistry.checkPcoPlans(data.plans).catch(() => []),
     [Main.PCO_LIVE_GET]: (data) => ContentProviderRegistry.getPcoLiveData(data.serviceTypeId, data.planId).catch(() => null),
     [Main.PCO_PUSHER_AUTH]: (data) => ContentProviderRegistry.getPcoPusherAuth(data.socketId, data.channelName, data.serviceTypeId),
     [Main.ONSTAGE_GET_TEAMS]: () => ContentProviderRegistry.getOnStageTeams().catch(() => []),
@@ -263,7 +279,7 @@ export const mainResponses: MainResponses = {
     [Main.SET_RTMP_ENCODER]: (data) => {
         setRtmpEncoderSetting(data.outputId, data.encoder)
         // apply now rather than lying dormant until some unrelated capture event restarts the encode
-        CaptureHelper.Lifecycle.updateRtmpState()
+        CaptureHelper.Lifecycle.updateEncoderState()
     },
     [Main.FFMPEG_DOWNLOAD]: async () => {
         try {
@@ -492,7 +508,10 @@ const ERROR_FILTER = [
     "::internal::", // internal errors (v8 / partition_alloc)
     "crash_reporter::DumpWithoutCrashing", // chromium crashes
     "ERR_INTERNET_DISCONNECTED", // internet disconnected
-    "First argument to DataView constructor must be an ArrayBuffer" // mp4box issue
+    "First argument to DataView constructor must be an ArrayBuffer", // mp4box issue
+    "mtx_do_lock", // missing or incompatible Visual C++ runtime (Spotify)
+    "libspotifyctl", // spotify native module crash family
+    "EXCEPTION_ACCESS_VIOLATION" // native access violations (non-actionable in JS)
 ]
 export function catchErrors() {
     process.on("uncaughtException", (err) => {
@@ -518,9 +537,16 @@ export function autoErrorReport() {
     if (config.get("autoErrorReporting") === false) return
 
     // prevent random forks from sending error reports
-    // dots to prevent auto find/replace
-    const originalName = "f.r.e.e.s.h.o.w".replace(/\./g, "")
-    if (app.name !== originalName) return
+    try {
+        const releasePath = path.join(__dirname, "../../../public/release.json")
+        if (!fs.existsSync(releasePath)) return
+        const release = JSON.parse(fs.readFileSync(releasePath, "utf8"))
+        // dots to prevent auto find/replace
+        const officialRepo = "Church.Apps/F.r.e.e.S.h.o.w".replace(/\./g, "")
+        if (release?.repo !== officialRepo) return
+    } catch {
+        return
+    }
 
     console.info("Starting Sentry error reporting...")
 
@@ -528,9 +554,8 @@ export function autoErrorReport() {
         dsn: "https://5d1069c3cb6faaa6e7ad0d9dc0145361@o4510419080445952.ingest.us.sentry.io/4510419082346496",
         beforeSend(event) {
             // filter out known non-critical errors
-            const errorMessage = event.exception?.values?.[0]?.value || ""
-            const shouldFilter = ERROR_FILTER.some((filter) => errorMessage.includes(filter))
-            return shouldFilter ? null : event
+            const eventStr = JSON.stringify(event)
+            return ERROR_FILTER.some((filter) => eventStr.includes(filter)) ? null : event
         }
     })
 }

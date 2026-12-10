@@ -9,6 +9,8 @@ export interface Config {
     dataPath: string | null
     disableHardwareAcceleration: boolean | null
     graphicsDevice: string | null
+    /** last GPU problem reported, so it is not repeated every launch */
+    gpuHealthNotice?: string
     autoErrorReporting?: boolean
     mediaFolderPath?: string
 
@@ -108,6 +110,7 @@ export type SelectIds =
     | "ndi"
     | "omt"
     | "blackmagic"
+    | "vdo"
     | "camera"
     | "microphone"
     | "player"
@@ -163,7 +166,7 @@ export interface Clipboard {
 
 export interface SlidesOptions {
     columns: number
-    mode: "grid" | "simple" | "groups" | "list" | "lyrics" | "text"
+    mode: "grid" | "simple" | "groups" | "grouped" | "list" | "lyrics" | "text"
 }
 export interface MediaOptions {
     columns: number
@@ -219,7 +222,7 @@ export interface MediaStyle {
     cropping?: Partial<Cropping>
     style?: string // used to transfer styles from main item to cropped part (like border radius)
 
-    ignoreLayer?: boolean // foreground background type
+    isStandalone?: boolean // standalone background type
 }
 
 export type AudioType = "music" | "effect"
@@ -295,7 +298,7 @@ export interface Variable {
     animateTowardsResult?: boolean
     animationDuration?: number
     eachNumberOnce?: boolean
-    sets?: { name: string; minValue?: number; maxValue?: number }[]
+    sets?: { name: string; minValue?: number; maxValue?: number; disabled?: boolean }[]
     setName?: string // chosen random set
     setLog?: { name: string; number: string }[]
 
@@ -321,6 +324,8 @@ type Options = {
     randomNames?: boolean // default = false
     allAtOnce?: boolean // default = false
     maxTime?: number // seconds, default = no limit
+    timeUntilNext?: number // seconds, default = 0 (manual)
+    maxTimeAnswer?: number // seconds, default = 0 (manual)
     scoreSystem?: "incremental" | "falloff" | "speed" // default = "incremental"
     scorePoints?: number // default for incremental = 1, falloff = 10, speed = 100
 }
@@ -415,7 +420,7 @@ export type Popups =
     | "manage_colors"
     | "manage_metadata"
     | "manage_dynamic_values"
-    | "player"
+    | "create_online"
     | "template_style_overrides"
     | "regex_manager"
     | "rename"
@@ -430,6 +435,7 @@ export type Popups =
     | "add_audio_effect"
     | "now_playing"
     | "aspect_ratio"
+    | "active_layers"
     | "max_lines"
     | "transition"
     | "media_fit"
@@ -474,6 +480,7 @@ export type Popups =
     | "cloud_sync"
     | "cloud_update"
     | "cloud_method"
+    | "cloud_s3"
     | "sync_categories"
     | "effect_items"
     | "timeline"
