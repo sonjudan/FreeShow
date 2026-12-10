@@ -1,7 +1,10 @@
 import type { Display } from "electron"
+import type { ChatMessage, ChatResponse } from "../Chat"
 import type { ExifData } from "exif"
 import type { Stats } from "fs"
 import type { Bible } from "json-bible/lib/Bible"
+import type { S3Config } from "../../electron/cloud/s3/S3Client"
+import type { S3PublicConfig } from "../../electron/cloud/S3SyncManager"
 import type { SyncProviderId } from "../../electron/cloud/syncManager"
 import type { ContentFile, ContentLibraryCategory, ContentProviderId, MediaLicense } from "../../electron/contentProviders/base/types"
 import type { PCOFolderTreeNode } from "../../electron/contentProviders/planningCenter/request"
@@ -56,6 +59,7 @@ export enum Main {
     MINIMIZE = "MINIMIZE",
     FULLSCREEN = "FULLSCREEN",
     /////
+    GET_CONFIG_DATA = "GET_CONFIG_DATA",
     IMPORT = "IMPORT",
     IMPORT_FILES = "IMPORT_FILES",
     BIBLE = "BIBLE",
@@ -98,6 +102,7 @@ export enum Main {
     READ_EXIF = "READ_EXIF",
     MEDIA_CODEC = "MEDIA_CODEC",
     MEDIA_TRACKS = "MEDIA_TRACKS",
+    WEBSITE_CAPTURE = "WEBSITE_CAPTURE",
     DOWNLOAD_LESSONS_MEDIA = "DOWNLOAD_LESSONS_MEDIA",
     MEDIA_DOWNLOAD = "MEDIA_DOWNLOAD",
     MEDIA_IS_DOWNLOADED = "MEDIA_IS_DOWNLOADED",
@@ -120,11 +125,16 @@ export enum Main {
     WEBSOCKET_STOP = "WEBSOCKET_STOP",
     API_TRIGGER = "API_TRIGGER",
     EMIT_OSC = "EMIT_OSC",
+    CHAT_RESPONSE = "CHAT_RESPONSE",
+    CHAT_MESSAGE = "CHAT_MESSAGE",
     GET_MIDI_OUTPUTS = "GET_MIDI_OUTPUTS",
     GET_MIDI_INPUTS = "GET_MIDI_INPUTS",
     SEND_MIDI = "SEND_MIDI",
     RECEIVE_MIDI = "RECEIVE_MIDI",
     CLOSE_MIDI = "CLOSE_MIDI",
+    GET_HID_DEVICES = "GET_HID_DEVICES",
+    RECEIVE_HID = "RECEIVE_HID",
+    CLOSE_HID = "CLOSE_HID",
     GET_LYRICS = "GET_LYRICS",
     SEARCH_LYRICS = "SEARCH_LYRICS",
     RECORDER = "RECORDER",
@@ -150,6 +160,8 @@ export enum Main {
     RESTORE_CLOUD_BACKUP = "RESTORE_CLOUD_BACKUP",
     GET_CONVERSATION_ID = "GET_CONVERSATION_ID",
     SEND_SOCKET_MESSAGE = "SEND_SOCKET_MESSAGE",
+    S3_SYNC_GET_CONFIG = "S3_SYNC_GET_CONFIG",
+    S3_SYNC_SET_CONFIG = "S3_SYNC_SET_CONFIG",
     // Provider-based routing
     PROVIDER_LOAD_SERVICES = "PROVIDER_LOAD_SERVICES",
     PROVIDER_CONNECTIONS = "PROVIDER_CONNECTIONS",
@@ -160,6 +172,7 @@ export enum Main {
     PCO_PUSHER_AUTH = "PCO_PUSHER_AUTH",
     PCO_FETCH_SERVICE_TREE = "PCO_FETCH_SERVICE_TREE",
     PCO_LOAD_PLAN = "PCO_LOAD_PLAN",
+    PCO_CHECK_PLANS = "PCO_CHECK_PLANS",
     ONSTAGE_LOAD_SERVICE = "ONSTAGE_LOAD_SERVICE",
     ONSTAGE_GET_TEAMS = "ONSTAGE_GET_TEAMS",
     ONSTAGE_SWITCH_TEAM = "ONSTAGE_SWITCH_TEAM",
@@ -199,6 +212,7 @@ export interface MainSendPayloads {
     // DEV
     [Main.LOG]: any
     /////
+    [Main.GET_CONFIG_DATA]: { key: string }
     [Main.IMPORT]: { channel: string; format: { name: string; extensions: string[] } }
     [Main.IMPORT_FILES]: { id: string; paths: string[] }
     [Main.BIBLE]: { id: string; name: string }
@@ -225,6 +239,7 @@ export interface MainSendPayloads {
     [Main.READ_EXIF]: { id: string }
     [Main.MEDIA_CODEC]: { path: string }
     [Main.MEDIA_TRACKS]: { path: string }
+    [Main.WEBSITE_CAPTURE]: { id: string; action: "start" | "stop" | "input" | "nav" | "zoom" | "thumbnail" | "sync"; url?: string; width?: number; height?: number; input?: any; nav?: "back" | "forward" | "reload" | "home"; zoom?: number }
     [Main.DOWNLOAD_LESSONS_MEDIA]: LessonsData[]
     [Main.MEDIA_DOWNLOAD]: { url: string; contentFile?: any }
     [Main.MEDIA_IS_DOWNLOADED]: { url: string; contentFile?: any }
@@ -239,11 +254,16 @@ export interface MainSendPayloads {
     [Main.WEBSOCKET_START]: { port?: number; password?: string }
     [Main.API_TRIGGER]: { action: string; returnId: string; data: any }
     [Main.EMIT_OSC]: { signal: any; data: any }
+    [Main.CHAT_RESPONSE]: ChatResponse
+    [Main.CHAT_MESSAGE]: Pick<ChatMessage, "id" | "sender" | "direction" | "text" | "timestamp" | "metadata">
     [Main.GET_MIDI_OUTPUTS]: string[]
     [Main.GET_MIDI_INPUTS]: string[]
     [Main.SEND_MIDI]: any
     [Main.RECEIVE_MIDI]: any
     [Main.CLOSE_MIDI]: { id: string }
+    [Main.GET_HID_DEVICES]: undefined
+    [Main.RECEIVE_HID]: { path: string }
+    [Main.CLOSE_HID]: { path: string }
     [Main.GET_LYRICS]: { song: LyricSearchResult }
     [Main.SEARCH_LYRICS]: { artist: string; title: string }
     [Main.RESTORE]?: { path: string }
@@ -268,6 +288,8 @@ export interface MainSendPayloads {
     [Main.RESTORE_CLOUD_BACKUP]: { id: SyncProviderId; churchId: string; teamId: string }
     [Main.GET_CONVERSATION_ID]: { teamId: string }
     [Main.SEND_SOCKET_MESSAGE]: { churchId: string; teamId: string; displayName: string; content: string }
+    [Main.S3_SYNC_GET_CONFIG]: undefined
+    [Main.S3_SYNC_SET_CONFIG]: S3Config | null
     // Provider-based routing
     [Main.PROVIDER_LOAD_SERVICES]: { providerId: ContentProviderId; cloudOnly?: boolean; data?: any }
     [Main.PROVIDER_DISCONNECT]: { providerId: ContentProviderId; scope?: string }
@@ -277,6 +299,7 @@ export interface MainSendPayloads {
     [Main.PCO_PUSHER_AUTH]: { socketId: string; channelName: string; serviceTypeId: string }
     [Main.PCO_FETCH_SERVICE_TREE]: undefined
     [Main.PCO_LOAD_PLAN]: { serviceTypeId: string; planId: string }
+    [Main.PCO_CHECK_PLANS]: { plans: { serviceTypeId: string; planId: string }[] }
     [Main.ONSTAGE_LOAD_SERVICE]: { serviceId: string; data?: any }
     [Main.ONSTAGE_GET_TEAMS]: undefined
     [Main.ONSTAGE_SWITCH_TEAM]: { teamId: string }
@@ -340,6 +363,7 @@ export interface MainReturnPayloads {
     [Main.CLOSE]: boolean | void
     [Main.MAXIMIZED]: boolean
     /////////////////////
+    [Main.GET_CONFIG_DATA]: string
     [Main.BIBLE]: { id: string; error?: string; content?: [string, Bible] }
     [Main.SHOW]: { id: string; error?: string; content?: [string, Show] }
     ///
@@ -367,6 +391,7 @@ export interface MainReturnPayloads {
     [Main.SLIDESHOW_GET_APPS]: string[]
     [Main.GET_MIDI_OUTPUTS]: { name: string }[]
     [Main.GET_MIDI_INPUTS]: { name: string }[]
+    [Main.GET_HID_DEVICES]: Promise<any[]>
     [Main.GET_LYRICS]: Promise<{ lyrics: string; source: string; title: string; artist: string }>
     [Main.SEARCH_LYRICS]: Promise<LyricSearchResult[]>
     [Main.GET_SIMILAR]: { path: string; name: string }[]
@@ -385,11 +410,14 @@ export interface MainReturnPayloads {
     [Main.CLOUD_SYNC]: Promise<{ success?: boolean; error?: string; changedFiles?: any[]; downloadedShowIds?: string[]; replacedShows?: string[] }>
     [Main.GET_CONVERSATION_ID]: Promise<string | null>
     [Main.SEND_SOCKET_MESSAGE]: Promise<boolean>
+    [Main.S3_SYNC_GET_CONFIG]: S3PublicConfig | null
+    [Main.S3_SYNC_SET_CONFIG]: Promise<{ success: boolean; error?: string }>
     // Provider-based routing
     [Main.PROVIDER_CONNECTIONS]: { [key in ContentProviderId]?: boolean }
     [Main.PROVIDER_DISCONNECT]: { success: boolean }
     [Main.PROVIDER_FETCH_FOLDERS]: Promise<PCOFolderTreeNode[]>
     [Main.PCO_FETCH_SERVICE_TREE]: Promise<PCOFolderTreeNode[]>
+    [Main.PCO_CHECK_PLANS]: Promise<{ planId: string; updatedAt: string; itemsCount: number; missing?: boolean }[]>
     [Main.PCO_LIVE_GET]: Promise<{ liveId: string | null; liveChannel: string | null; orgId: string | null; liveStartAt: string | null; liveEndAt: string | null; length: number | null; isPreService: boolean; serviceStartAt: string | null; serviceEndAt: string | null } | null>
     [Main.PCO_PUSHER_AUTH]: Promise<{ auth: string; channel_data?: string } | null>
     [Main.ONSTAGE_GET_TEAMS]: Promise<{ id: string; name: string; current: boolean }[]>

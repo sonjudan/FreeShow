@@ -435,8 +435,8 @@
         const cachedResult = cacheKey ? readAutoSizeCache(cacheKey) : undefined
 
         // trust "autoFontSize" if it exists and there are no template or output style overrides
-        const hasOutputTemplateOverride = (outputStyle?.template && outputStyle.template !== currentShowTemplateId) || (isScriptureContext && !!styleScriptureTemplateId)
-        const hasOutputOverride = Number(outputStyle?.lines || 0) || hasOutputTemplateOverride || styleTemplateUsed
+        const hasTemplateOverride = (outputStyle?.template && outputStyle.template !== currentShowTemplateId) || (isScriptureContext && !!styleScriptureTemplateId) || !!slideData?.settings?.template || (resolvedTemplateId && resolvedTemplateId !== currentShowTemplateId)
+        const hasOutputOverride = Number(outputStyle?.lines || 0) || hasTemplateOverride || styleTemplateUsed
         if ((item.type || "text") === "text" && !isDynamic && !chords && !hasOutputOverride && item?.autoFontSize && !isStage) {
             fontSize = item.autoFontSize
             markAutoSizeReady()
@@ -595,12 +595,18 @@
         // Extract key dimensional properties from style to ensure cache invalidation
         const activeStyle = (isStage && stageItem?.style ? stageItem.style : item?.style) || ""
         const styles = activeStyle ? getStyles(activeStyle) : {}
+        const lineGap = (item?.specialStyle?.lineGap ?? stageItem?.specialStyle?.lineGap) || 0
         const boxDimensions: any = {
             width: styles.width,
             height: styles.height,
             left: styles.left,
             top: styles.top,
-            fontSize: styles["font-size"]
+            fontSize: styles["font-size"],
+            lineHeight: styles["line-height"],
+            lineGap,
+            textTransform: styles["text-transform"],
+            letterSpacing: styles["letter-spacing"],
+            wordSpacing: styles["word-spacing"]
         }
 
         // Fix for thumbnails getting stuck with wrong cache when dimensions change via CSS classes
@@ -620,7 +626,10 @@
             }
         }
 
+        const text = getItemText(isStage ? stageItem : item).replace(/\s+/g, " ").trim()
+
         return JSON.stringify({
+            text,
             lines: item?.lines || null,
             style: activeStyle,
             boxDimensions, // Add explicit dimensions for better cache invalidation
@@ -669,8 +678,8 @@
     }
 
     function setItemAutoFontSize(fontSize) {
-        const hasOutputTemplateOverride = (outputStyle?.template && outputStyle.template !== currentShowTemplateId) || (isScriptureContext && !!styleScriptureTemplateId)
-        if (isStage || itemIndex < 0 || $currentWindow || ref.showId === "temp" || styleTemplateUsed || hasOutputTemplateOverride) return
+        const hasTemplateOverride = (outputStyle?.template && outputStyle.template !== currentShowTemplateId) || (isScriptureContext && !!styleScriptureTemplateId) || !!slideData?.settings?.template || (resolvedTemplateId && resolvedTemplateId !== currentShowTemplateId)
+        if (isStage || itemIndex < 0 || $currentWindow || ref.showId === "temp" || styleTemplateUsed || hasTemplateOverride) return
 
         const canPersistToItem = (storeItem: any) => {
             const storeTextFit = getItemTextFit(storeItem)
@@ -748,10 +757,17 @@
 
     let updateTrigger = 0
     const cssIntervalTime = preview || isTemplatePreview ? 3000 : 1000
-    let cssInterval = setInterval(() => updateTrigger++, cssIntervalTime)
+    let cssInterval: NodeJS.Timeout | null = null
+
+    $: hasCssVar = !!(item?.style?.includes("var(--") || item?.lines?.some((l) => l.text?.some((t) => t.style?.includes("var(--"))))
+    $: if (hasCssVar && !cssInterval) cssInterval = setInterval(() => updateTrigger++, cssIntervalTime)
+    $: if (!hasCssVar && cssInterval) {
+        clearInterval(cssInterval)
+        cssInterval = null
+    }
 
     // give CSS access to certain dynamic values
-    $: cssVariables = createCSSVariables($variables, $outputs, isStage ? "stage" : "default", updateTrigger)
+    $: cssVariables = hasCssVar ? createCSSVariables($variables, $outputs, isStage ? "stage" : "default", updateTrigger) : ""
 
     // Hide the entire badge (including its background), not just its text.
     $: pwmiCueItem = getItemText(item).includes("{slide_group_upcoming_last")

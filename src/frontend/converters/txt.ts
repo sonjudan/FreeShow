@@ -48,7 +48,7 @@ export function convertTexts(files: { content: string; name?: string; extension?
 
 // convert a plain text input into a show
 // , onlySlides: boolean = false, { existingSlides } = { existingSlides: {} }
-export function convertText({ name = "", origin = "", category = null, text, noFormatting = false, returnData = false, open = true }: any) {
+export function convertText({ id = "", name = "", origin = "", category = null, text, noFormatting = false, returnData = false, open = true }: any) {
     // remove empty spaces (as groups [] should be used for empty slides)
     // in "Text edit" spaces can be used to create empty "child" slides
     text = text.replaceAll("\r", "").replaceAll("\n \n", "\n\n")
@@ -75,8 +75,7 @@ export function convertText({ name = "", origin = "", category = null, text, noF
 
     function extractMetaLine(line: string, delimiter: ":" | "=") {
         const idx = line.indexOf(delimiter)
-        if (idx <= 0) return false
-        if (delimiter === ":" && isHeaderLine(line, true)) return false
+        if (!isMetadataKey(line, delimiter)) return false
 
         const key = line.slice(0, idx).trim()
         const val = line.slice(idx + 1).trim()
@@ -146,7 +145,7 @@ export function convertText({ name = "", origin = "", category = null, text, noF
 
     // if (onlySlides) return { slides, layouts }
 
-    show.name = checkName(name)
+    show.name = checkName(name, id)
     show.slides = slides
     show.layouts[layoutID].slides = layouts
 
@@ -176,7 +175,7 @@ export function convertText({ name = "", origin = "", category = null, text, noF
 
     if (plainNotes) show.layouts[layoutID].notes = plainNotes
 
-    const showId = uid()
+    const showId = id || uid()
     if (returnData) return { id: showId, show }
 
     if (!open) {
@@ -187,6 +186,15 @@ export function convertText({ name = "", origin = "", category = null, text, noF
     history({ id: "UPDATE", newData: { data: show, remember: { project: get(activeProject), index: selectedIndex } }, oldData: { id: showId }, location: { page: "show", id: "show" } })
 
     return { id: showId, show }
+}
+
+export function isMetadataKey(line: string, delimiter: ":" | "=") {
+    const idx = line.indexOf(delimiter)
+    if (idx <= 0) return false
+    if (delimiter === ":" && isHeaderLine(line, true)) return false
+
+    const key = line.slice(0, idx).trim()
+    return !!key && !/[\d\s]/.test(key)
 }
 
 export function trimNameFromString(text: string) {
@@ -280,7 +288,7 @@ export function isHeaderLine(line: string, isFirstLineOfGroup: boolean = true): 
     // Bracket headers like [Verse] or [Intro]
     if (/^\[[^\]]+\]$/.test(trimmed)) {
         const inner = trimmed.slice(1, -1).trim()
-        if (inner === "|" || inner === "/" || inner.includes("|") || CHORD_EXACT_REGEX.test(inner)) return false
+        if (inner === "|" || inner === "/" || inner.includes("|") || CHORD_EXACT_REGEX.test(inner) || /^#\d+/.test(inner)) return false
         return true
     }
 

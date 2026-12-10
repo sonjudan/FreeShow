@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onDestroy } from "svelte"
-    import { activePage, activeRecording, activeStyle, audioChannelsData, dictionary, outputs, rtmpStatus, selected, settingsTab, special, styles, templates, toggleOutputEnabled } from "../../../stores"
+    import { activePage, activeRecording, activeStyle, audioChannelsData, dictionary, outputs, rtmpStatus, selected, settingsTab, special, streamStats, styles, templates, toggleOutputEnabled } from "../../../stores"
     import { translateText } from "../../../utils/language"
     import AudioMeter from "../../drawer/audio/AudioMeter.svelte"
     import { stopMediaRecorder } from "../../drawer/live/recorder"
@@ -186,9 +186,11 @@
     $: isLive = fullscreenOut?.rtmp ? fullscreenOut?.rtmpData?.streaming : fullscreenOut?.webrtcData?.streaming
     $: liveStartedAt = (fullscreenOut?.rtmp ? fullscreenOut?.rtmpData?.startedAt : fullscreenOut?.webrtcData?.startedAt) || 0
     $: liveUnhealthy = fullscreenOut?.rtmp && isLive && getUnhealthyDestinations(fullscreenOut?.rtmpData, $rtmpStatus[fullscreenId])?.length
+    $: liveStats = isLive ? $streamStats[fullscreenId] : null
 
-    $: isRec = $activeRecording?.outputId === fullscreenId || ($activeRecording?.isOutput && !$activeRecording.outputId && outs[0]?.id === fullscreenId)
-    $: recStartedAt = $activeRecording?.startedAt || 0
+    $: isRec = !!$activeRecording?.outputs?.[fullscreenId]
+    $: recStarting = isRec && $rtmpStatus[fullscreenId]?.recording?.state !== "live"
+    $: recStartedAt = $activeRecording?.outputs?.[fullscreenId]?.startedAt || $activeRecording?.startedAt || 0
 </script>
 
 <!-- aspect-ratio: {resolution?.width || 1920}/{resolution?.height || 1080}; -->
@@ -212,13 +214,21 @@ aria-label={fullscreen ? "Exit fullscreen preview" : "Toggle fullscreen preview"
                             <span class="stat-time">{formatDuration(now - liveStartedAt)}</span>
                         {/if}
                     </div>
+
+                    {#if liveStats}
+                        <div class="stat-badge stat-details">
+                            <span>{liveStats.fps} fps</span>
+                            <span class="stat-sep">·</span>
+                            <span>{liveStats.bitrate} kbps</span>
+                        </div>
+                    {/if}
                 {/if}
 
                 {#if isRec}
-                    <div class="stat-badge" style="background-color: #b60707;">
+                    <div class="stat-badge" style="background-color: {recStarting ? '#ab8000' : '#b60707'};">
                         <span class="stat-dot pulse"></span>
                         <span>REC</span>
-                        {#if recStartedAt}
+                        {#if recStartedAt && !recStarting}
                             <span class="stat-time">{formatDuration(now - recStartedAt)}</span>
                         {/if}
                     </div>
@@ -246,16 +256,17 @@ aria-label={fullscreen ? "Exit fullscreen preview" : "Toggle fullscreen preview"
     {#each outs as output (output.id)}
         {@const style = $styles[output.style || ""] || {}}
         {@const layers = Array.isArray(style.layers) ? style.layers : clone(defaultLayers)}
+        {@const hasDisabledLayers = !layers.includes("background") || layers.includes("!standalone") || !layers.includes("slide") || !layers.includes("overlays") || layers.includes("!effects")}
         {@const styleTemplate = isScriptureOutput ? style.templateScripture : style.template}
         {@const isMuted = $audioChannelsData[`channel_${output.id}`]?.isMuted}
-        {@const isNetworkOutput = output.ndi || output.webrtc || output.rtmp}
+        {@const isNetworkOutput = output.ndi || output.omt || output.webrtc || output.rtmp}
 
         <div id={output.id} class="outputPreview output_button context #output_preview" class:drop-target={!fullscreen && dragOverOutputId === output.id} on:dragover={(e) => handleDragOver(e, output.id)} on:dragleave={(e) => handleDragLeave(e, output.id)} on:drop={(e) => handleDrop(e, output.id)} style={fullscreen ? (fullscreenId === output.id ? "display: contents;" : "opacity: 0;position: absolute;") : outs.length > 1 ? `width: ${100 / gridColumns}%;` : "display: contents;"}>
             {#if !fullscreen && allEnabledOuts.length > 1}
                 <OutputPreviewLabel {output} outs={allEnabledOuts} />
             {/if}
 
-            <div class="previewContainer" style={outs.length > 1 && !fullscreen ? `border: 2px solid ${output?.color};` : ""}>
+            <div class="previewContainer" style={outs.length > 1 && gridColumns > 1 && !fullscreen ? `border: 2px solid ${output?.color};border-top: 0;` : ""}>
                 <PreviewOutput outputId={output.id} {disableTransitions} disabled={outs.length > 1 && !fullscreen && !output?.active} {fullscreen} />
 
                 <!-- BADGES (LIVE / REC) -->
@@ -273,9 +284,9 @@ aria-label={fullscreen ? "Exit fullscreen preview" : "Toggle fullscreen preview"
                             </div>
                         {/if}
 
-                        {#if $activeRecording?.outputId === output.id || ($activeRecording?.isOutput && !$activeRecording.outputId && outs[0]?.id === output.id)}
-                            <div class="badge rec" style="background-color: #b60707;">
-                                <MaterialButton style="padding: 2px 4px;min-height: 0;gap: 4px;" on:click={() => stopMediaRecorder()} title="actions.stop_recording">
+                        {#if $activeRecording?.outputs?.[output.id]}
+                            <div class="badge rec" style="background-color: {$rtmpStatus[output.id]?.recording?.state !== 'live' ? '#ab8000' : '#b60707'};">
+                                <MaterialButton style="padding: 2px 4px;min-height: 0;gap: 4px;" on:click={() => stopMediaRecorder(output.id)} title="actions.stop_recording">
                                     <Icon id="record" size={0.7} white />
                                     REC
                                 </MaterialButton>
@@ -294,13 +305,18 @@ aria-label={fullscreen ? "Exit fullscreen preview" : "Toggle fullscreen preview"
                 {/if}
 
                 <!-- icons -->
-                {#if !fullscreen && (layers.length < 3 || styleTemplate || isMuted)}
+                {#if !fullscreen && (hasDisabledLayers || styleTemplate || isMuted)}
                     <div class="icons">
                         <!-- active layers -->
                         {#if !layers.includes("background")}
-                            <div class="icon" data-title={translateText("<b>output.disabled_layers:</b> preview.background")}>
+                            <div class="icon" data-title={translateText("<b>output.disabled_layers:</b> preview.background (preview.backdrop)")}>
                                 <Icon id="media_off" size={0.8} white />
                             </div>
+                            {#if layers.includes("!standalone")}
+                                <div class="icon" data-title={translateText("<b>output.disabled_layers:</b> preview.background (preview.standalone)")}>
+                                    <Icon id="media_off" size={0.8} white />
+                                </div>
+                            {/if}
                         {/if}
                         {#if !layers.includes("slide")}
                             <div class="icon" data-title={translateText("<b>output.disabled_layers:</b> preview.slide")}>
@@ -312,10 +328,15 @@ aria-label={fullscreen ? "Exit fullscreen preview" : "Toggle fullscreen preview"
                                 <Icon id="overlays_off" size={0.8} white />
                             </div>
                         {/if}
+                        {#if layers.includes("!effects")}
+                            <div class="icon" data-title={translateText("<b>output.disabled_layers:</b> preview.overlays (tabs.effects)")}>
+                                <Icon id="effects_off" size={0.8} white />
+                            </div>
+                        {/if}
 
                         <!-- style template -->
                         {#if styleTemplate && $templates[styleTemplate]}
-                            {#if layers.length < 3}<div class="divider"></div>{/if}
+                            {#if hasDisabledLayers}<div class="divider"></div>{/if}
 
                             <div class="icon" data-title={`<b>${translateText(`settings.override${isScriptureOutput ? "_scripture" : ""}_with_template`)}</b>:<br>${$templates[styleTemplate].name}`}>
                                 <Icon id="templates" size={0.8} white />
@@ -413,6 +434,18 @@ aria-label={fullscreen ? "Exit fullscreen preview" : "Toggle fullscreen preview"
         font-size: 1.1em;
         letter-spacing: 0.5px;
     }
+    .stat-details {
+        color: var(--text);
+        font-family: monospace;
+        font-weight: normal;
+
+        border: 1px solid var(--primary-lighter);
+        background-color: rgba(0, 0, 0, 0.6);
+        opacity: 0.9;
+    }
+    .stat-sep {
+        opacity: 0.45;
+    }
 
     .resolution {
         position: absolute;
@@ -420,6 +453,7 @@ aria-label={fullscreen ? "Exit fullscreen preview" : "Toggle fullscreen preview"
         inset-inline-end: 10px;
 
         color: var(--text);
+        font-family: monospace;
         font-size: 0.85em;
         line-height: 1.1em;
         text-align: end;
@@ -430,9 +464,9 @@ aria-label={fullscreen ? "Exit fullscreen preview" : "Toggle fullscreen preview"
         transition: opacity ease-in-out 0.2s;
 
         border-radius: 6px;
-        border: 2px solid var(--primary-lighter);
-        background-color: var(--primary-darker);
-        opacity: 0.7;
+        border: 1px solid var(--primary-lighter);
+        background-color: rgba(0, 0, 0, 0.6);
+        opacity: 0.8;
 
         z-index: 30;
     }
